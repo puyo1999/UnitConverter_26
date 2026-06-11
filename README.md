@@ -17,6 +17,9 @@ venv\Scripts\activate
 # 가상환경 활성화 (macOS/Linux)
 source venv/bin/activate
 
+# 개발 의존성 (pytest)
+pip install -e ".[dev]"
+
 # 실행
 python UnitConverter.py
 
@@ -29,11 +32,11 @@ deactivate
    ```
    meter:2.5
    ```
-   → 출력:
+   → 출력 (SSOT — 소수 1자리 반올림):
    ```
+   2.5 meter = 2.5 meter
    2.5 meter = 8.2 feet
    2.5 meter = 2.7 yard
-   ...
    ```
 
 2. 현재 지원 단위:
@@ -48,7 +51,7 @@ deactivate
 ### 비즈니스 로직
 - `1 meter = 3.28084 feet`
 - `1 meter = 1.09361 yard`
-- feet/yard 간의 비율은 meter 기반으로 계산.
+- feet/yard 간의 비율은 meter 기반으로 계산 (직접 비율 하드코딩 금지).
 
 ### 품질 요구사항
 - OCP를 만족하는 설계
@@ -63,6 +66,105 @@ deactivate
 - **출력 포맷 선택 기능** 
    - JSON / CSV / 표 형태 출력
 
+---
+
+## 현재 진행 상황 (TDD · ARRR)
+
+**단계:** RED (의도적 실패) — `/green-minimal` 대기  
+**세션 2 In Scope:** FR-01, FR-02, README 예시 3줄 (TC-01~03)  
+**세션 2 Out of Scope:** FR-03~05, NFR-01~02, EXT-01~03
+
+| ARRR | Command | 상태 |
+|------|---------|------|
+| Align | `/red-test-plan` | 완료 — Entity·Boundary TC 매트릭스 확정 |
+| Red | `/red-skeleton` | 완료 — tests/ 스켈레톤 + 의도적 FAIL |
+| Run | `/green-minimal` | 미수행 |
+| Refactor | `/golden-master` 등 | 미수행 |
+
+상세 보고: `docs/PRD.md`, `Report/05.REPORT.md`
+
+### 프로젝트 구조
+
+```
+UnitConverter_26/
+├── UnitConverter.py      # CLI 진입점
+├── app/                  # Parser 등 애플리케이션 계층
+├── cli/                  # CLI 출력
+├── domain/               # LengthUnit, UnitRegistry, Converter
+├── tests/
+│   ├── test_converter.py # 세션 2 통합 TC (AC-1~4, TC-01~03, CLI 3줄)
+│   ├── test_cli.py
+│   ├── entity/           # Entity Logic Track (B)
+│   └── boundary/         # Boundary UI Track (A)
+├── docs/PRD.md
+└── README.md             # 본 문서 (SSOT 출력 예시)
+```
+
+### 테스트 실행
+
+```bash
+# 세션 2 통합 TC (현재 RED — 9건 FAIL 예상)
+python -m pytest tests/test_converter.py -v
+
+# Entity Logic Track (RED 스켈레톤 — 3건 FAIL)
+python -m pytest tests/entity/ -v
+
+# Boundary UI Track (RED 스켈레톤 — 4건 FAIL)
+python -m pytest tests/boundary/ -v
+
+# 전체 tests
+python -m pytest tests/ -v
+```
+
+### 테스트 구조
+
+#### 통합 — `tests/test_converter.py` (세션 2 SSOT)
+
+| 구분 | 테스트 | req_id | 검증 |
+|------|--------|--------|------|
+| 파싱 | `test_parse_meter_input` | FR-01 | `meter:2.5` → unit, value |
+| raw 변환 | `test_meter_to_feet_raw_conversion` | FR-02 | feet ≈ 8.2021 |
+| raw 변환 | `test_meter_to_yard_raw_conversion` | FR-02 | yard ≈ 2.7340 |
+| TC-01 | `test_meter_to_feet_rounded_one_decimal` | FR-02 | feet `8.2` |
+| TC-02 | `test_meter_to_yard_rounded_one_decimal` | FR-02 | yard `2.7` |
+| TC-03 | `test_meter_to_meter_identity` | FR-01 | meter `2.5` |
+| CLI | `test_readme_example_three_lines` | FR-02 | README 3줄 전문 |
+| CLI | `test_cli_no_raw_float_output` | FR-02 | raw float 출력 금지 |
+| 집계 | `test_converter()` | — | `status` / `failed_cases` API |
+
+#### Entity Logic Track — `tests/entity/`
+
+| Test ID | 파일 | Given | When | Then (GREEN 기대) |
+|---------|------|-------|------|-------------------|
+| D-CNV-01 | `test_d_cnv_01.py` | `feet:1` | `convert_to_meter` | 0.3048 m |
+| D-CNV-02 | `test_d_cnv_02.py` | `meter:2.5` | `convert_all` | 8.20210 ft (5자리) |
+| D-CNV-03 | `test_d_cnv_03.py` | `feet:1` | `convert_all` | yard, meter 허브 경유 일치 |
+
+RED 단계: 각 TC는 `pytest.fail("RED: … — 구현 없음, 의도적 실패")`로 종료.
+
+#### Boundary UI Track — `tests/boundary/`
+
+| Test ID | 파일 | Given | When | Then (GREEN 기대) |
+|---------|------|-------|------|-------------------|
+| U-IN-01 | `test_u_in_01.py` | `""` (빈 입력) | `check_input` | 형식 오류 메시지 |
+| U-IN-02 | `test_u_in_02.py` | `"meter"` | `check_input` | 형식 오류 |
+| U-IN-03 | `test_u_in_03.py` | `"meter:-1"` | `check_input` | 음수 거부 |
+| U-OUT-01 | `test_u_out_01.py` | `"meter:2.5"` | `run_cli` | 3줄 이상 출력 (스켈레톤) |
+
+> U-IN TC는 FR-04·FR-05(후속 세션) 경계 검증용이다. 세션 2 기본 In Scope와 별도 Track으로 관리한다.
+
+### test_converter() 집계 API
+
+```python
+{
+    "status": "pass" | "fail" | "incomplete",
+    "failed_cases": [
+        {"req_id": "FR-02", "input": "meter:2.5", "reason": "기대값 불일치"}
+    ]
+}
+```
+
+---
 
 ## 생성형AI를 활용한 Activities (6 시간)
 
@@ -79,5 +181,5 @@ deactivate
 5. 회고 및 발표 (1시간)
    - 실습 목표와 달성도
    - AI를 어떻게 활용했나? 도움이 된 순간과 한계는?
-   - TC를 추가해보면서 개선에 미친 영향, TC 작성 팁
+   - TC를 추가보면서 개선에 미친 영향, TC 작성 팁
    - 클린코드와 리팩토링에서 느낀 장점과 어려운점
